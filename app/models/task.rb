@@ -802,32 +802,7 @@ class Task < ApplicationRecord
     else
       # Only tutors can perform these actions
       if role == :tutor
-        if status == TaskStatus.complete && task_definition.requires_discussion &&
-           !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
-          return nil
-        end
-
-        if status == TaskStatus.rediscuss && task_status != TaskStatus.discuss
-          return nil
-        end
-
-        if status == TaskStatus.complete && (criteria_error = marking_criteria_error)
-          errors.add(:base, criteria_error)
-          return nil
-        end
-
-        if transition_feedback_check_required?(check_feedback, system_transition)
-          if status == TaskStatus.complete && !has_manual_feedback_since_first_ready_for_feedback?
-            errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
-            return nil
-          end
-
-          if [TaskStatus.fix_and_resubmit, TaskStatus.redo].include?(status) &&
-             !has_recent_manual_feedback_from_tutor?(by_user)
-            errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
-            return nil
-          end
-        end
+        return nil if tutor_transition_blocked?(status, by_user, check_feedback, system_transition)
 
         if task_definition.assess_in_portfolio_only
           # Block assess_in_portfolio_only tasks from being signed off as complete
@@ -866,6 +841,36 @@ class Task < ApplicationRecord
       end
     end
 
+    true
+  end
+
+  # Checks a tutor's status change before it is applied. Returns true, adding an
+  # error where there is a message to show, when the change is not allowed yet.
+  def tutor_transition_blocked?(status, by_user, check_feedback, system_transition)
+    if status == TaskStatus.complete && task_definition.requires_discussion &&
+       !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
+      return true
+    end
+
+    return true if status == TaskStatus.rediscuss && task_status != TaskStatus.discuss
+
+    if status == TaskStatus.complete && (criteria_error = marking_criteria_error)
+      errors.add(:base, criteria_error)
+      return true
+    end
+
+    return false unless transition_feedback_check_required?(check_feedback, system_transition)
+
+    feedback_missing = if status == TaskStatus.complete
+                         !has_manual_feedback_since_first_ready_for_feedback?
+                       elsif [TaskStatus.fix_and_resubmit, TaskStatus.redo].include?(status)
+                         !has_recent_manual_feedback_from_tutor?(by_user)
+                       else
+                         false
+                       end
+    return false unless feedback_missing
+
+    errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
     true
   end
 

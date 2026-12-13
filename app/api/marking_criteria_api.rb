@@ -55,7 +55,7 @@ class MarkingCriteriaApi < Grape::API
     _unit, task_definition = criteria_task_definition
     authorise_manage_criteria!(task_definition)
 
-    position = params[:position] || (task_definition.marking_criteria.maximum(:position) || -1) + 1
+    position = params[:position] || ((task_definition.marking_criteria.maximum(:position) || -1) + 1)
     criterion = task_definition.marking_criteria.build(
       title: params[:title],
       description: params[:description],
