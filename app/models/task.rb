@@ -802,32 +802,7 @@ class Task < ApplicationRecord
     else
       # Only tutors can perform these actions
       if role == :tutor
-        if status == TaskStatus.complete && task_definition.requires_discussion &&
-           !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
-          return nil
-        end
-
-        if status == TaskStatus.rediscuss && task_status != TaskStatus.discuss
-          return nil
-        end
-
-        if status == TaskStatus.complete && (criteria_error = marking_criteria_error)
-          errors.add(:base, criteria_error)
-          return nil
-        end
-
-        if transition_feedback_check_required?(check_feedback, system_transition)
-          if status == TaskStatus.complete && !has_manual_feedback_since_first_ready_for_feedback?
-            errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
-            return nil
-          end
-
-          if [TaskStatus.fix_and_resubmit, TaskStatus.redo].include?(status) &&
-             !has_recent_manual_feedback_from_tutor?(by_user)
-            errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
-            return nil
-          end
-        end
+        return nil if tutor_transition_blocked?(status, by_user, check_feedback, system_transition)
 
         if task_definition.assess_in_portfolio_only
           # Block assess_in_portfolio_only tasks from being signed off as complete
@@ -866,6 +841,36 @@ class Task < ApplicationRecord
       end
     end
 
+    true
+  end
+
+  # Checks a tutor's status change before it is applied. Returns true, adding an
+  # error where there is a message to show, when the change is not allowed yet.
+  def tutor_transition_blocked?(status, by_user, check_feedback, system_transition)
+    if status == TaskStatus.complete && task_definition.requires_discussion &&
+       !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
+      return true
+    end
+
+    return true if status == TaskStatus.rediscuss && task_status != TaskStatus.discuss
+
+    if status == TaskStatus.complete && (criteria_error = marking_criteria_error)
+      errors.add(:base, criteria_error)
+      return true
+    end
+
+    return false unless transition_feedback_check_required?(check_feedback, system_transition)
+
+    feedback_missing = if status == TaskStatus.complete
+                         !has_manual_feedback_since_first_ready_for_feedback?
+                       elsif [TaskStatus.fix_and_resubmit, TaskStatus.redo].include?(status)
+                         !has_recent_manual_feedback_from_tutor?(by_user)
+                       else
+                         false
+                       end
+    return false unless feedback_missing
+
+    errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
     true
   end
 
@@ -1292,24 +1297,31 @@ class Task < ApplicationRecord
   def add_comment_with_attachment(user, tempfile, reply_to_id = nil)
     ensured_group_submission if group_task? && group
 
-    comment = TaskComment.create
+    comment = TaskComment.new
     comment.task = self
     comment.user = user
     comment.reply_to_id = reply_to_id
-    if FileHelper.accept_file(tempfile, "comment attachment audio test", "audio")[:accepted]
-      comment.content_type = :audio
-    elsif FileHelper.accept_file(tempfile, "comment attachment image test", "image")[:accepted]
-      comment.content_type = :image
-    elsif FileHelper.accept_file(tempfile, "comment attachment pdf", "document")[:accepted]
-      comment.content_type = :pdf
-    else
-      raise "Unknown comment attachment type"
-    end
+    validation = FileHelper.accept_file(tempfile, 'comment attachment', 'comment_attachment')
+    raise "Invalid comment attachment: #{validation[:msg]}" unless validation[:accepted]
+
+    category = validation[:category]
+    raise "Unsupported comment attachment category: #{category}" unless %w[audio image pdf document].include?(category)
+
+    comment.content_type = category
 
     comment.recipient = user == project.student ? project.tutor_for(task_definition) : project.student
-    raise "Error attaching uploaded file." unless comment.add_attachment(tempfile)
+    TaskComment.transaction do
+      comment.save!
 
-    comment.save!
+      begin
+        raise "Error attaching uploaded file." unless comment.add_attachment(tempfile)
+      rescue StandardError
+        # Remove any partially saved attachment before rolling back.
+        FileUtils.rm_f(comment.attachment_path) if comment.attachment_extension.present?
+        raise
+      end
+    end
+
     comment
   end
 
