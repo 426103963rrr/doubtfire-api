@@ -10,7 +10,7 @@ The grant runs in a transaction. Requesting an extension does not create a group
 
 ## Previous requests
 
-Extension comment JSON includes `previous_request_count` for the task's owner and authorised staff. It counts earlier requests authored by that student in the same unit/project, across task definitions. The current request, staff-created grants, other students and other units are excluded. Earlier requests count whether they are pending, granted or denied.
+Extension comment JSON includes `previous_request_count` and `previous_granted_count` for the task's owner and authorised staff. `previous_granted_count` is how many of those earlier requests staff granted; pending and denied requests are not counted. It counts earlier requests authored by that student in the same unit/project, across task definitions. The current request, staff-created grants, other students and other units are excluded. Earlier requests count whether they are pending, granted or denied.
 
 The count uses earlier stored comment IDs, so later requests do not increase the number on an older request. Deleting earlier requests or their tasks can reduce this derived count; it is not an immutable audit snapshot.
 
